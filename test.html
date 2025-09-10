@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WASM Test - Simple</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            cursor: pointer;
+        }
+        .success { color: green; }
+        .error { color: red; }
+        #output {
+            background: #f5f5f5;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            min-height: 50px;
+            white-space: pre-wrap;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <h1>WASM Module Test</h1>
+    
+    <div class="test-section">
+        <h2>Step 1: Load WASM Module</h2>
+        <button onclick="loadWasm()">Load WASM</button>
+        <div id="load-status"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Step 2: Test Simple Function</h2>
+        <button onclick="testSimple()" disabled id="test-btn">Test Simple Function</button>
+        <div id="test-status"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Step 3: Test Compute Function</h2>
+        <button onclick="testCompute()" disabled id="compute-btn">Test Compute</button>
+        <div id="compute-status"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Step 4: Test WebGPU Init</h2>
+        <button onclick="testWebGPU()" disabled id="webgpu-btn">Test WebGPU</button>
+        <div id="webgpu-status"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Step 5: Run Model (NdArray Backend)</h2>
+        <button onclick="runModel()" disabled id="model-btn">Run Model (NdArray)</button>
+        <div id="model-status"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Step 6: Run Model (WebGPU Backend)</h2>
+        <button onclick="runModelWebGPU()" disabled id="webgpu-model-btn">Run Model (WebGPU)</button>
+        <div id="webgpu-model-status"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Output</h2>
+        <div id="output">Ready...</div>
+    </div>
+
+    <script type="module">
+        let wasmModule = null;
+        
+        function log(message, isError = false) {
+            const output = document.getElementById('output');
+            const timestamp = new Date().toLocaleTimeString();
+            const prefix = isError ? '❌' : '✅';
+            output.textContent += `[${timestamp}] ${prefix} ${message}\n`;
+        }
+        
+        window.loadWasm = async function() {
+            const statusDiv = document.getElementById('load-status');
+            try {
+                log('Loading WASM module...');
+                const module = await import('./pkg/burn_wgpu_test.js');
+                await module.default();
+                wasmModule = module;
+                
+                // Initialize panic hook
+                if (wasmModule.init_panic_hook) {
+                    wasmModule.init_panic_hook();
+                    log('Panic hook initialized');
+                }
+                
+                statusDiv.innerHTML = '<span class="success">✅ WASM module loaded!</span>';
+                document.getElementById('test-btn').disabled = false;
+                document.getElementById('compute-btn').disabled = false;
+                document.getElementById('webgpu-btn').disabled = false;
+                document.getElementById('model-btn').disabled = false;
+                document.getElementById('webgpu-model-btn').disabled = false;
+                log('WASM module ready');
+            } catch (error) {
+                statusDiv.innerHTML = `<span class="error">❌ Error: ${error.message}</span>`;
+                log(`Failed to load WASM: ${error.message}`, true);
+                console.error(error);
+            }
+        };
+        
+        window.testSimple = function() {
+            const statusDiv = document.getElementById('test-status');
+            try {
+                const result = wasmModule.test_wasm();
+                statusDiv.innerHTML = `<span class="success">✅ Result: ${result}</span>`;
+                log(`Simple test passed: ${result}`);
+            } catch (error) {
+                statusDiv.innerHTML = `<span class="error">❌ Error: ${error.message}</span>`;
+                log(`Simple test failed: ${error.message}`, true);
+                console.error(error);
+            }
+        };
+        
+        window.testCompute = function() {
+            const statusDiv = document.getElementById('compute-status');
+            try {
+                const input = [1.0, 2.0, 3.0, 4.0, 5.0];
+                log(`Testing compute with input: [${input}]`);
+                const result = wasmModule.simple_compute(input);
+                statusDiv.innerHTML = `<span class="success">✅ Result: [${result.slice(0, 5).join(', ')}]</span>`;
+                log(`Compute test passed. Output: [${result.slice(0, 5).join(', ')}]`);
+            } catch (error) {
+                statusDiv.innerHTML = `<span class="error">❌ Error: ${error.message}</span>`;
+                log(`Compute test failed: ${error.message}`, true);
+                console.error(error);
+            }
+        };
+        
+        window.testWebGPU = async function() {
+            const statusDiv = document.getElementById('webgpu-status');
+            
+            // First check browser WebGPU support
+            if (!navigator.gpu) {
+                statusDiv.innerHTML = '<span class="error">❌ WebGPU not supported in browser</span>';
+                log('WebGPU not supported in browser', true);
+                return;
+            }
+            
+            try {
+                log('Checking WebGPU availability...');
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) {
+                    statusDiv.innerHTML = '<span class="error">❌ No WebGPU adapter found</span>';
+                    log('No WebGPU adapter found', true);
+                    return;
+                }
+                
+                const device = await adapter.requestDevice();
+                log('Browser WebGPU initialized successfully');
+                
+                // Now test WASM WebGPU init
+                const result = await wasmModule.init_webgpu();
+                statusDiv.innerHTML = `<span class="success">✅ WebGPU initialized: ${result}</span>`;
+                log(`WASM WebGPU init: ${result}`);
+            } catch (error) {
+                statusDiv.innerHTML = `<span class="error">❌ Error: ${error.message}</span>`;
+                log(`WebGPU test failed: ${error.message}`, true);
+                console.error(error);
+            }
+        };
+        
+        window.runModel = async function() {
+            const statusDiv = document.getElementById('model-status');
+            try {
+                const inputSize = 512;
+                const batchSize = 1;
+                const input = new Array(inputSize * batchSize).fill(0).map(() => Math.random() - 0.5);
+                
+                log(`Running NdArray model with input size ${inputSize}, batch ${batchSize}`);
+                const result = await wasmModule.run_model_wasm(input, inputSize);
+                
+                statusDiv.innerHTML = `<span class="success">✅ NdArray Model output shape: [${batchSize}, 64], first values: ${result.slice(0, 5).map(v => v.toFixed(4)).join(', ')}...</span>`;
+                log(`NdArray model ran successfully. Output length: ${result.length}`);
+            } catch (error) {
+                statusDiv.innerHTML = `<span class="error">❌ Error: ${error.message}</span>`;
+                log(`NdArray model run failed: ${error.message}`, true);
+                console.error(error);
+            }
+        };
+        
+        window.runModelWebGPU = async function() {
+            const statusDiv = document.getElementById('webgpu-model-status');
+            try {
+                // First ensure WebGPU is initialized
+                log('Ensuring WebGPU backend is initialized...');
+                await wasmModule.init_webgpu_backend();
+                
+                const inputSize = 512;
+                const batchSize = 1;
+                const input = new Array(inputSize * batchSize).fill(0).map(() => Math.random() - 0.5);
+                
+                log(`Running WebGPU model with input size ${inputSize}, batch ${batchSize}`);
+                statusDiv.innerHTML = '<span style="color: blue;">🚀 Running WebGPU model...</span>';
+                
+                const result = await wasmModule.run_model_webgpu_wasm(input, inputSize);
+                
+                statusDiv.innerHTML = `<span class="success">✅ WebGPU Model output shape: [${batchSize}, 64], first values: ${result.slice(0, 5).map(v => v.toFixed(4)).join(', ')}...</span>`;
+                log(`WebGPU model ran successfully. Output length: ${result.length}`);
+            } catch (error) {
+                statusDiv.innerHTML = `<span class="error">❌ WebGPU Error: ${error.message}</span>`;
+                log(`WebGPU model run failed: ${error.message}`, true);
+                console.error(error);
+            }
+        };
+    </script>
+</body>
+</html>
